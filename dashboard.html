@@ -1,0 +1,748 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Custom Reliable Transport Protocol — Live Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #020810; --panel: #060f1e; --border: #0a2a4a;
+    --accent: #00d4ff; --accent2: #00ff88; --accent3: #ff6b35;
+    --accent4: #ff3366; --warn: #ffaa00; --text: #c8e6f5; --dim: #3a6080;
+    --grid: rgba(0,212,255,0.04);
+    --glow: 0 0 20px rgba(0,212,255,0.3);
+    --glow2: 0 0 20px rgba(0,255,136,0.3);
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background:var(--bg); color:var(--text);
+    font-family:'Share Tech Mono',monospace;
+    min-height:100vh; overflow-x:hidden;
+    background-image:
+      linear-gradient(var(--grid) 1px,transparent 1px),
+      linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+    background-size:40px 40px;
+  }
+  body::before {
+    content:''; position:fixed; inset:0;
+    background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.03) 2px,rgba(0,0,0,0.03) 4px);
+    pointer-events:none; z-index:1000;
+  }
+  header {
+    padding:16px 30px; border-bottom:1px solid var(--border);
+    display:flex; align-items:center; justify-content:space-between;
+    background:rgba(6,15,30,0.95); backdrop-filter:blur(10px);
+    position:sticky; top:0; z-index:100;
+  }
+  .logo { font-family:'Orbitron',sans-serif; font-size:13px; font-weight:900; color:var(--accent); letter-spacing:2px; }
+  .logo span { color:var(--accent2); }
+  .status-bar { display:flex; gap:20px; align-items:center; font-size:11px; color:var(--dim); }
+  .status-dot { width:8px;height:8px;border-radius:50%;background:var(--accent2);box-shadow:0 0 8px var(--accent2);animation:pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1}50%{opacity:0.3} }
+
+  .main { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:20px; max-width:1400px; margin:0 auto; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:4px; padding:16px; position:relative; overflow:hidden; }
+  .panel::before { content:''; position:absolute; top:0;left:0;right:0;height:1px; background:linear-gradient(90deg,transparent,var(--accent),transparent); opacity:0.5; }
+  .panel-title { font-family:'Orbitron',sans-serif; font-size:10px; font-weight:700; color:var(--accent); letter-spacing:3px; text-transform:uppercase; margin-bottom:14px; opacity:0.8; }
+  .full { grid-column:1/-1; }
+
+  /* ═══════════════════════════════════════
+     NETWORK VISUALIZER
+  ═══════════════════════════════════════ */
+  #net-canvas {
+    width:100%; height:280px;
+    position:relative;
+    background:rgba(0,0,0,0.4);
+    border:1px solid var(--border);
+    border-radius:2px;
+    overflow:hidden;
+  }
+  .endpoint {
+    position:absolute; top:50%; transform:translateY(-50%);
+    display:flex; flex-direction:column; align-items:center; gap:6px;
+    z-index:10;
+  }
+  #ep-sender   { left:16px; }
+  #ep-receiver { right:16px; }
+  .ep-box {
+    background:rgba(0,212,255,0.08); border:1px solid var(--accent);
+    border-radius:4px; padding:10px 18px;
+    font-family:'Orbitron',sans-serif; font-size:12px; font-weight:700;
+    color:var(--accent); text-shadow:var(--glow); box-shadow:var(--glow);
+    white-space:nowrap;
+  }
+  .ep-label { font-size:9px; color:var(--dim); letter-spacing:1px; }
+  .lane-line {
+    position:absolute; left:148px; right:148px; height:1px;
+    background:rgba(10,42,74,0.7); pointer-events:none;
+  }
+  .lane-tag {
+    position:absolute; left:152px; font-size:8px; color:var(--dim);
+    pointer-events:none; letter-spacing:1px;
+  }
+  .pkt {
+    position:absolute;
+    padding:4px 10px; border-radius:3px;
+    font-size:11px; font-weight:bold;
+    white-space:nowrap; pointer-events:none; z-index:20;
+    transform:translateY(-50%);
+  }
+  .pkt.data    { background:rgba(0,212,255,0.18); border:1px solid var(--accent);  color:var(--accent); }
+  .pkt.ack     { background:rgba(0,255,136,0.18); border:1px solid var(--accent2); color:var(--accent2); }
+  .pkt.dropped { background:rgba(255,51,102,0.18);border:1px solid var(--accent4); color:var(--accent4); }
+  .pkt.retx    { background:rgba(255,107,53,0.18);border:1px solid var(--accent3); color:var(--accent3); }
+  #chan-label {
+    position:absolute; top:10px; left:50%; transform:translateX(-50%);
+    font-size:9px; color:var(--dim); letter-spacing:2px; z-index:5;
+  }
+  #viz-legend {
+    position:absolute; bottom:8px; left:50%; transform:translateX(-50%);
+    display:flex; gap:18px; font-size:9px; color:var(--dim); z-index:5; white-space:nowrap;
+  }
+
+  /* ─── stats ─── */
+  .stats-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
+  .stat-card { background:rgba(0,0,0,0.3); border:1px solid var(--border); border-radius:2px; padding:10px; text-align:center; }
+  .stat-value { font-family:'Orbitron',sans-serif; font-size:22px; font-weight:900; color:var(--accent); text-shadow:var(--glow); line-height:1; }
+  .stat-label { font-size:9px; color:var(--dim); margin-top:4px; letter-spacing:1px; text-transform:uppercase; }
+  .stat-card.green  .stat-value { color:var(--accent2); text-shadow:var(--glow2); }
+  .stat-card.orange .stat-value { color:var(--warn); }
+  .stat-card.red    .stat-value { color:var(--accent4); }
+
+  .prog-wrap { margin-top:10px; }
+  .prog-label { display:flex; justify-content:space-between; font-size:9px; color:var(--dim); margin-bottom:4px; }
+  .prog-bar-bg { height:6px; background:rgba(0,0,0,0.5); border:1px solid var(--border); border-radius:1px; overflow:hidden; }
+  .prog-bar { height:100%; background:linear-gradient(90deg,var(--accent),var(--accent2)); width:0%; transition:width 0.4s; }
+
+  .buffer-labels { display:flex; justify-content:space-between; font-size:9px; color:var(--dim); margin-bottom:4px; }
+  .buffer-bar    { height:12px; background:rgba(0,0,0,0.5); border:1px solid var(--border); border-radius:1px; overflow:hidden; }
+  .buffer-fill   { height:100%; background:linear-gradient(90deg,var(--accent2),var(--warn)); transition:width 0.4s; }
+
+  .metric-row { display:flex; justify-content:space-between; align-items:center; padding:5px 0; border-bottom:1px solid rgba(10,42,74,0.5); font-size:11px; }
+  .metric-key { color:var(--dim); }
+  .metric-val { color:var(--accent); font-weight:bold; }
+  .metric-val.orange { color:var(--warn); }
+  .metric-val.green  { color:var(--accent2); }
+  .metric-val.red    { color:var(--accent4); }
+
+  #cwnd-chart { width:100%; height:120px; }
+  .cwnd-bars  { display:flex; align-items:flex-end; gap:3px; height:100%; padding:4px; }
+  .cwnd-bar   { flex:1; border-radius:1px 1px 0 0; min-height:4px; transition:height 0.2s; }
+  .cwnd-bar.data { background:var(--accent); opacity:0.8; }
+  .cwnd-bar.drop { background:var(--accent4); opacity:0.9; }
+  .cwnd-labels { display:flex; justify-content:space-between; font-size:9px; color:var(--dim); margin-top:4px; }
+
+  .window-display { display:flex; flex-wrap:wrap; gap:6px; min-height:44px; }
+  .pkt-slot { width:38px; height:38px; border-radius:2px; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:bold; border:1px solid var(--border); transition:all 0.35s; }
+  .pkt-slot.empty    { background:rgba(0,0,0,0.2); color:var(--dim); }
+  .pkt-slot.sent     { background:rgba(0,212,255,0.15); border-color:var(--accent);  color:var(--accent); }
+  .pkt-slot.acked    { background:rgba(0,255,136,0.15); border-color:var(--accent2); color:var(--accent2); }
+  .pkt-slot.lost     { background:rgba(255,51,102,0.15);border-color:var(--accent4); color:var(--accent4); }
+  .pkt-slot.buffered { background:rgba(255,170,0,0.15); border-color:var(--warn);    color:var(--warn); }
+  .pkt-slot.retx     { background:rgba(255,107,53,0.15);border-color:var(--accent3); color:var(--accent3); animation:retx-flash 0.5s ease 2; }
+  .pkt-slot.fec      { background:rgba(255,51,255,0.15);border-color:#ff33ff; color:#ff33ff; animation:retx-flash 0.5s ease 2; }
+  @keyframes retx-flash { 0%,100%{opacity:1}50%{opacity:0.2} }
+
+  .event-log { max-height:220px; overflow-y:auto; }
+  #log-entries { display:flex; flex-direction:column; gap:2px; }
+  .log-entry { display:flex; gap:10px; font-size:10px; padding:3px 6px; border-radius:2px; border-left:2px solid var(--border); }
+  .log-time { color:var(--dim); min-width:70px; }
+  .log-src  { min-width:72px; color:var(--accent); opacity:0.7; }
+  .log-msg  { flex:1; }
+  .log-entry.sent       { border-color:var(--accent); }
+  .log-entry.acked      { border-color:var(--accent2); }
+  .log-entry.dropped    { border-color:var(--accent4); background:rgba(255,51,102,0.05); }
+  .log-entry.timeout    { border-color:var(--warn); background:rgba(255,170,0,0.05); }
+  .log-entry.corrupted  { border-color:var(--accent4); }
+  .log-entry.received   { border-color:var(--accent2); }
+  .log-entry.retransmit { border-color:var(--accent3); }
+  .log-entry.fec_recovered { border-color:#ff33ff; background:rgba(255,51,255,0.08); font-weight:bold;}
+  .log-entry.complete   { border-color:var(--accent2); background:rgba(0,255,136,0.08); }
+  .no-data { color:var(--dim); font-size:11px; text-align:center; padding:20px; }
+
+  #tput-canvas { width:100%; height:130px; display:block; }
+
+  .ctrl-row { display:flex; align-items:center; gap:10px; margin-bottom:10px; font-size:11px; }
+  .ctrl-label { color:var(--dim); min-width:150px; }
+  input[type=range] { flex:1; accent-color:var(--accent); }
+  .ctrl-val { color:var(--accent); min-width:36px; text-align:right; font-weight:bold; }
+
+  .replay-panel { grid-column:1/-1; }
+  #replay-bar { width:100%; accent-color:var(--accent3); margin:8px 0; cursor:pointer; }
+  .replay-info { display:flex; justify-content:space-between; font-size:10px; color:var(--dim); }
+  .replay-controls { display:flex; gap:8px; margin-top:8px; align-items:center; }
+  .ctrl-btn { font-family:'Share Tech Mono',monospace; font-size:10px; letter-spacing:1px; background:rgba(0,212,255,0.1); border:1px solid var(--accent); color:var(--accent); padding:4px 14px; border-radius:2px; cursor:pointer; transition:background 0.2s; }
+  .ctrl-btn:hover { background:rgba(0,212,255,0.25); }
+  .ctrl-btn.danger { border-color:var(--accent4); color:var(--accent4); background:rgba(255,51,102,0.1); }
+  .ctrl-btn:disabled { opacity:0.3; cursor:not-allowed; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">NETPROTO<span>LAB</span> &nbsp;/&nbsp; RELIABLE UDP</div>
+  <div class="status-bar">
+    <div class="status-dot"></div>
+    <span id="status-text">WAITING FOR TRANSFER...</span>
+    <span id="clock">--:--:--</span>
+  </div>
+</header>
+
+<div class="main">
+
+  <!-- NETWORK VISUALIZER -->
+  <div class="panel full">
+    <div class="panel-title">▸ NETWORK VISUALIZER &nbsp;<span style="color:var(--dim);font-size:9px;letter-spacing:1px">DATA → &nbsp;|&nbsp; ← ACK</span></div>
+    <div id="net-canvas">
+      <div id="chan-label">UDP CHANNEL</div>
+      <div class="endpoint" id="ep-sender">
+        <div class="ep-box">SENDER</div>
+        <div class="ep-label">:5000 OUT</div>
+      </div>
+      <div class="endpoint" id="ep-receiver">
+        <div class="ep-box">RECEIVER</div>
+        <div class="ep-label">:5000 IN</div>
+      </div>
+      <div id="viz-legend">
+        <span><span style="color:var(--accent)">■</span> DATA PKT</span>
+        <span><span style="color:var(--accent2)">■</span> ACK</span>
+        <span><span style="color:var(--accent4)">■</span> DROPPED</span>
+        <span><span style="color:var(--accent3)">■</span> RETRANSMIT</span>
+        <span><span style="color:#ff33ff">■</span> FEC PARITY</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- IMAGE REASSEMBLY -->
+  <div class="panel full">
+    <div class="panel-title">▸ FEC IMAGE REASSEMBLY (PRESENTATION MODE)</div>
+    <div id="image-container" style="position:relative; width: 100%; max-width:400px; margin:0 auto; border:1px solid var(--border);">
+      <img id="target-image" src="/sample.bmp" style="width:100%; display:block; image-rendering: pixelated; min-height:100px;">
+      <div id="image-grid" style="position:absolute; top:0; left:0; width:100%; height:100%; display:grid; background-color:#020810;">
+          <div class="no-data" style="align-self:center; justify-self:center; grid-column: 1/-1; background:rgba(0,0,0,0.8); padding:10px;">WAITING FOR TRANSFER INIT...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SENDER STATS -->
+  <div class="panel">
+    <div class="panel-title">▸ SENDER STATS</div>
+    <div class="stats-grid">
+      <div class="stat-card">       <div class="stat-value" id="s-sent">0</div>  <div class="stat-label">Sent</div></div>
+      <div class="stat-card green"> <div class="stat-value" id="s-acked">0</div> <div class="stat-label">ACKed</div></div>
+      <div class="stat-card orange"><div class="stat-value" id="s-retx">0</div>  <div class="stat-label">Retransmitted</div></div>
+      <div class="stat-card red">   <div class="stat-value" id="s-lost">0</div>  <div class="stat-label">Dropped</div></div>
+    </div>
+    <div class="prog-wrap">
+      <div class="prog-label"><span>TRANSFER PROGRESS</span><span id="s-progress">0%</span></div>
+      <div class="prog-bar-bg"><div class="prog-bar" id="progress-bar"></div></div>
+    </div>
+    <div style="margin-top:10px">
+      <div class="metric-row"><span class="metric-key">Throughput</span>           <span class="metric-val"        id="s-tput">0 pkts/s</span></div>
+      <div class="metric-row"><span class="metric-key">SRTT (smoothed RTT)</span>  <span class="metric-val green"  id="s-srtt">—</span></div>
+      <div class="metric-row"><span class="metric-key">RTO (dynamic timeout)</span><span class="metric-val orange" id="s-rto">2.000s</span></div>
+      <div class="metric-row"><span class="metric-key">Loss probability</span>     <span class="metric-val red"    id="s-loss">20%</span></div>
+    </div>
+  </div>
+
+  <!-- RECEIVER STATS -->
+  <div class="panel">
+    <div class="panel-title">▸ RECEIVER STATS</div>
+    <div class="stats-grid">
+      <div class="stat-card">       <div class="stat-value" id="r-recv">0</div>   <div class="stat-label">Total Received</div></div>
+      <div class="stat-card red">   <div class="stat-value" id="r-corrupt">0</div><div class="stat-label">Corrupted</div></div>
+      <div class="stat-card orange"><div class="stat-value" id="r-ooo">0</div>    <div class="stat-label">Out of Order</div></div>
+      <div class="stat-card green"> <div class="stat-value" id="r-bufsize">0/8</div><div class="stat-label">Buffer Used</div></div>
+    </div>
+    <div style="margin-top:10px">
+      <div class="buffer-labels"><span>RECEIVER BUFFER</span><span id="buf-pct">0%</span></div>
+      <div class="buffer-bar"><div class="buffer-fill" id="buf-fill" style="width:0%"></div></div>
+    </div>
+    <div style="margin-top:10px">
+      <div class="metric-row"><span class="metric-key">ACKs sent</span>          <span class="metric-val"        id="r-acks">0</span></div>
+      <div class="metric-row"><span class="metric-key">ACK / packet ratio</span> <span class="metric-val green"  id="r-ratio">—</span></div>
+      <div class="metric-row"><span class="metric-key">Duplicates discarded</span><span class="metric-val orange" id="r-dupe">0</span></div>
+    </div>
+  </div>
+
+  <!-- AIMD CHART -->
+  <div class="panel">
+    <div class="panel-title">▸ AIMD CONGESTION WINDOW</div>
+    <div id="cwnd-chart"><div class="cwnd-bars" id="cwnd-bars"><div class="no-data">WAITING...</div></div></div>
+    <div class="cwnd-labels"><span>OLDER ←</span><span id="cwnd-val">cwnd = 0</span><span>→ LATEST</span></div>
+    <div style="margin-top:8px">
+      <div class="metric-row"><span class="metric-key">Congestion Window</span>    <span class="metric-val"        id="m-cwnd">1</span></div>
+      <div class="metric-row"><span class="metric-key">Slow Start Threshold</span> <span class="metric-val orange" id="m-ssthresh">8</span></div>
+      <div class="metric-row"><span class="metric-key">Receiver Window</span>      <span class="metric-val green"  id="m-rwin">4</span></div>
+    </div>
+  </div>
+
+  <!-- THROUGHPUT + RTT CHART -->
+  <div class="panel">
+    <div class="panel-title">▸ THROUGHPUT &amp; RTT TIMELINE</div>
+    <canvas id="tput-canvas"></canvas>
+    <div style="margin-top:6px;display:flex;gap:18px;font-size:9px;color:var(--dim)">
+      <span><span style="color:var(--accent2)">─</span> Throughput (pkts/s)</span>
+      <span><span style="color:var(--warn)">─</span> SRTT (ms)</span>
+      <span><span style="color:var(--accent4)">- -</span> cwnd</span>
+    </div>
+  </div>
+
+  <!-- SLIDING WINDOW -->
+  <div class="panel">
+    <div class="panel-title">▸ SLIDING WINDOW STATE</div>
+    <div class="window-display" id="window-slots"><div class="no-data">WAITING FOR PACKETS...</div></div>
+    <div style="margin-top:12px;display:flex;gap:12px;flex-wrap:wrap;font-size:9px;color:var(--dim)">
+      <span><span style="color:var(--accent)">■</span> SENT</span>
+      <span><span style="color:var(--accent2)">■</span> ACKED</span>
+      <span><span style="color:var(--accent4)">■</span> LOST</span>
+      <span><span style="color:var(--accent3)">■</span> RETRANSMIT</span>
+      <span><span style="color:var(--warn)">■</span> BUFFERED</span>
+      <span><span style="color:#ff33ff">■</span> FEC RECOVERED</span>
+    </div>
+  </div>
+
+  <!-- LIVE CONTROLS -->
+  <div class="panel">
+    <div class="panel-title">▸ LIVE CONTROLS</div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">Packet loss probability</span>
+      <input type="range" id="loss-slider" min="0" max="80" value="20" step="5" oninput="onLossChange(this.value)">
+      <span class="ctrl-val" id="loss-val">20%</span>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">Animation speed</span>
+      <input type="range" id="speed-slider" min="1" max="5" value="3" step="1" oninput="onSpeedChange(this.value)">
+      <span class="ctrl-val" id="speed-val">3×</span>
+    </div>
+    <div style="font-size:9px;color:var(--dim);margin-bottom:10px">Loss changes apply to the running sender instantly.</div>
+    <div class="metric-row"><span class="metric-key">SR retransmits (actual)</span>   <span class="metric-val orange" id="m-sr-retx">0</span></div>
+    <div class="metric-row"><span class="metric-key">GBN would have sent (est.)</span><span class="metric-val red"    id="m-gbn-est">0</span></div>
+    <div class="metric-row"><span class="metric-key">Packets saved (SR vs GBN)</span> <span class="metric-val green"  id="m-saved">0</span></div>
+  </div>
+
+  <!-- SESSION REPLAY -->
+  <div class="panel replay-panel">
+    <div class="panel-title">▸ SESSION REPLAY</div>
+    <div style="font-size:10px;color:var(--dim);margin-bottom:8px">After transfer completes — drag to scrub through every packet event.</div>
+    <input type="range" id="replay-bar" min="0" max="0" value="0" oninput="scrubReplay(this.value)" disabled>
+    <div class="replay-info">
+      <span id="replay-pos">Event 0 / 0</span>
+      <span id="replay-time">T+0.00s</span>
+    </div>
+    <div class="replay-controls">
+      <button class="ctrl-btn" id="replay-play-btn" onclick="replayPlay()" disabled>▶ PLAY</button>
+      <button class="ctrl-btn danger" id="replay-reset-btn" onclick="replayReset()" disabled>⏮ RESET</button>
+      <span style="font-size:10px;color:var(--dim);margin-left:8px" id="replay-status">Run a transfer to enable replay</span>
+    </div>
+  </div>
+
+  <!-- EVENT LOG -->
+  <div class="panel event-log full">
+    <div class="panel-title">▸ LIVE EVENT LOG</div>
+    <div id="log-entries"><div class="no-data">START SENDER AND RECEIVER TO SEE EVENTS...</div></div>
+  </div>
+
+</div>
+
+<script>
+/* ═══════════════════════════════════════════════════════
+   MULTI-LANE PACKET ANIMATOR
+   5 lanes: top 3 for data (left→right), bottom 2 for ACKs (right→left)
+   Queue drains one packet every QUEUE_INTERVAL ms — prevents pile-ups
+   rAF loop gives smooth motion at any frame rate
+═══════════════════════════════════════════════════════ */
+
+let TOTAL_PACKETS = 0;
+
+// Lane Y% positions inside canvas
+const LANE_Y = [18, 32, 50, 68, 82];
+const DATA_LANES = [0,1,2];
+const ACK_LANES  = [3,4];
+let nextDataLane = 0, nextAckLane = 0;
+
+// Speed: duration in ms (slider 1-5)
+const SPEED_TABLE = [0, 4200, 3000, 2100, 1400, 900];
+let animDuration = SPEED_TABLE[3];
+
+// Queue — one launch every N ms
+const animQueue = [];
+const QUEUE_INTERVAL = 400;
+let queueTimer = null;
+
+function startQueue() {
+  if (queueTimer) return;
+  queueTimer = setInterval(() => {
+    if (!animQueue.length) return;
+    launchPacket(animQueue.shift());
+  }, QUEUE_INTERVAL);
+}
+
+function enqueue(type, seq) {
+  animQueue.push({type, seq});
+  startQueue();
+}
+
+function launchPacket({type, seq}) {
+  const canvas = document.getElementById('net-canvas');
+
+  let laneIdx;
+  if (type === 'ack') {
+    laneIdx = ACK_LANES[nextAckLane % ACK_LANES.length];
+    nextAckLane++;
+  } else {
+    laneIdx = DATA_LANES[nextDataLane % DATA_LANES.length];
+    nextDataLane++;
+  }
+  const yPct = LANE_Y[laneIdx];
+
+  const el = document.createElement('div');
+  const isAck = type === 'ack';
+  el.className = 'pkt ' + (type === 'retransmit' ? 'retx' : type);
+  el.textContent = {
+    data:'PKT '+seq, ack:'ACK '+seq,
+    dropped:'PKT '+(seq??'?')+' ✗', retransmit:'RETX '+seq
+  }[type] || 'PKT';
+
+  const startX = isAck ? 83 : 15;
+  const endX   = isAck ? 14 : 83;
+  const dropMidX = 50;
+
+  el.style.cssText = `top:${yPct}%;left:${startX}%;`;
+  canvas.appendChild(el);
+
+  const t0 = performance.now();
+  const dur = animDuration;
+
+  function frame(now) {
+    const p = Math.min((now - t0) / dur, 1);
+    // smooth ease-in-out
+    const e = p < 0.5 ? 2*p*p : -1+(4-2*p)*p;
+
+    if (type === 'dropped') {
+      // Travels halfway then arcs down and fades
+      const x = startX + (dropMidX - startX) * e;
+      const extraY = p > 0.4 ? (p - 0.4) * 140 : 0;
+      el.style.left    = x + '%';
+      el.style.top     = (yPct + extraY) + '%';
+      el.style.opacity = p > 0.55 ? String(1 - (p-0.55)/0.45) : '1';
+    } else {
+      el.style.left    = (startX + (endX - startX) * e) + '%';
+      el.style.opacity = p > 0.88 ? String(1 - (p-0.88)/0.12) : '1';
+    }
+
+    if (p < 1) requestAnimationFrame(frame);
+    else el.remove();
+  }
+  requestAnimationFrame(frame);
+}
+
+// Draw lane guide lines
+function drawLanes() {
+  const canvas = document.getElementById('net-canvas');
+  canvas.querySelectorAll('.lane-line,.lane-tag').forEach(e=>e.remove());
+  LANE_Y.forEach((yPct, i) => {
+    const line = document.createElement('div');
+    line.className = 'lane-line';
+    line.style.top = yPct + '%';
+    line.style.opacity = i < 3 ? '0.55' : '0.35';
+    canvas.appendChild(line);
+
+    const tag = document.createElement('div');
+    tag.className = 'lane-tag';
+    tag.style.top = `calc(${yPct}% - 8px)`;
+    tag.textContent = i < 3 ? `DATA LANE ${i+1}` : `ACK LANE ${i-2}`;
+    tag.style.color = i < 3 ? 'rgba(0,212,255,0.3)' : 'rgba(0,255,136,0.3)';
+    canvas.appendChild(tag);
+  });
+}
+window.addEventListener('load', drawLanes);
+window.addEventListener('resize', drawLanes);
+
+function onSpeedChange(v) {
+  animDuration = SPEED_TABLE[parseInt(v)];
+  document.getElementById('speed-val').textContent = v + '×';
+}
+
+/* ═══════════════════════════════════════
+   DASHBOARD LOGIC
+═══════════════════════════════════════ */
+const cwndHistory  = [];
+let packetStates = {};
+const timelineData = [];
+let logInitialized = false;
+let allEvents      = [];
+let lastEventCount = 0;
+let replayTimer    = null;
+let replayIndex    = 0;
+let totalTimeouts  = 0;
+
+setInterval(()=>{document.getElementById('clock').textContent=new Date().toLocaleTimeString();},1000);
+
+function addLog(event, source, msg, cls) {
+  const log = document.getElementById('log-entries');
+  if (!logInitialized) { log.innerHTML=''; logInitialized=true; }
+  const now = new Date().toLocaleTimeString('en',{hour12:false});
+  const e   = document.createElement('div');
+  e.className = 'log-entry '+(cls||event);
+  e.innerHTML = `<span class="log-time">${now}</span><span class="log-src">[${source.toUpperCase()}]</span><span class="log-msg">${msg}</span>`;
+  log.insertBefore(e, log.firstChild);
+  while (log.children.length > 100) log.removeChild(log.lastChild);
+}
+
+function setupImageGrid(num_packets) {
+   TOTAL_PACKETS = num_packets;
+   const grid = document.getElementById('image-grid');
+   const cols = Math.ceil(Math.sqrt(num_packets * 1.5)); 
+   const rows = Math.ceil(num_packets / cols);
+   grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+   grid.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+   grid.style.backgroundColor = 'transparent';
+   grid.innerHTML = '';
+   for (let i = 0; i < num_packets; i++) {
+      const block = document.createElement('div');
+      block.id = 'img-block-' + i;
+      block.style.backgroundColor = '#020810';
+      block.style.border = '1px solid #0a2a4a';
+      block.style.transition = 'all 0.5s ease-out';
+      grid.appendChild(block);
+   }
+   updateWindowSlots(packetStates);
+}
+
+function revealBlock(seq, type) {
+    const block = document.getElementById('img-block-' + seq);
+    if (!block) return;
+    if (type === 'fec') {
+        block.style.backgroundColor = 'transparent';
+        block.style.boxShadow = 'inset 0 0 10px #ff33ff';
+        block.style.border = '1px dashed #ff33ff';
+        setTimeout(() => { block.style.boxShadow = 'none'; block.style.border = 'none'; }, 3000);
+    } else {
+        block.style.backgroundColor = 'transparent';
+        block.style.border = 'none';
+        block.style.boxShadow = 'none';
+    }
+}
+
+function updateWindowSlots(states) {
+  const c = document.getElementById('window-slots');
+  c.innerHTML = '';
+  if(!TOTAL_PACKETS) { c.innerHTML='<div class="no-data">WAITING FOR PACKETS...</div>'; return; }
+  for (let i=0;i<TOTAL_PACKETS;i++) {
+    const s = states[i]||'empty';
+    const d = document.createElement('div');
+    d.className='pkt-slot '+s; d.textContent=i; d.title=`Packet ${i}: ${s}`;
+    c.appendChild(d);
+  }
+}
+
+function updateCwndChart(h) {
+  const c = document.getElementById('cwnd-bars');
+  if (!h.length) return;
+  c.innerHTML='';
+  const mx = Math.max(...h.map(x=>x.val),1);
+  h.slice(-30).forEach(x=>{
+    const b=document.createElement('div');
+    b.className='cwnd-bar '+(x.drop?'drop':'data');
+    b.style.height=Math.max((x.val/mx)*100,4)+'%';
+    b.title=`cwnd=${x.val}${x.drop?' (loss)':''}`;
+    c.appendChild(b);
+  });
+  document.getElementById('cwnd-val').textContent='cwnd = '+h[h.length-1].val;
+}
+
+function drawTimeline() {
+  const canvas=document.getElementById('tput-canvas'); if(!canvas)return;
+  const W=canvas.offsetWidth,H=130;
+  canvas.width=W; canvas.height=H;
+  const ctx=canvas.getContext('2d');
+  ctx.clearRect(0,0,W,H);
+  if (timelineData.length<2){
+    ctx.fillStyle='#3a6080';ctx.font='11px monospace';
+    ctx.fillText('WAITING FOR DATA...',W/2-70,H/2); return;
+  }
+  const pad={l:8,r:8,t:8,b:18};
+  const iW=W-pad.l-pad.r, iH=H-pad.t-pad.b, n=timelineData.length;
+  const mT=Math.max(...timelineData.map(d=>d.tput),1);
+  const mR=Math.max(...timelineData.map(d=>d.srtt_ms),1);
+  const mC=Math.max(...timelineData.map(d=>d.cwnd),1);
+  const xOf=i=>pad.l+(i/(n-1))*iW;
+  const yOf=(v,m)=>pad.t+iH-(v/m)*iH;
+  ctx.strokeStyle='rgba(10,42,74,0.8)';ctx.lineWidth=0.5;
+  for(let g=0;g<=4;g++){const y=pad.t+(g/4)*iH;ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(W-pad.r,y);ctx.stroke();}
+  ctx.strokeStyle='#ff3366';ctx.lineWidth=1;ctx.setLineDash([3,3]);
+  ctx.beginPath();timelineData.forEach((d,i)=>{const x=xOf(i),y=yOf(d.cwnd,mC);i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);});ctx.stroke();ctx.setLineDash([]);
+  ctx.strokeStyle='#ffaa00';ctx.lineWidth=1.2;
+  ctx.beginPath();timelineData.forEach((d,i)=>{const x=xOf(i),y=yOf(d.srtt_ms,mR);i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);});ctx.stroke();
+  ctx.strokeStyle='#00ff88';ctx.lineWidth=1.5;
+  ctx.beginPath();timelineData.forEach((d,i)=>{const x=xOf(i),y=yOf(d.tput,mT);i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);});ctx.stroke();
+  ctx.fillStyle='rgba(0,255,136,0.07)';
+  ctx.beginPath();timelineData.forEach((d,i)=>{const x=xOf(i),y=yOf(d.tput,mT);i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);});
+  ctx.lineTo(xOf(n-1),pad.t+iH);ctx.lineTo(xOf(0),pad.t+iH);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#3a6080';ctx.font='9px monospace';ctx.textAlign='left';
+  ctx.fillText(mT.toFixed(1)+' p/s',pad.l+2,pad.t+10);
+}
+setInterval(drawTimeline, 600);
+
+function updateSRvGBN(ss) {
+  const retx=ss.retransmitted||0, cwndNow=ss.cwnd||1;
+  const gbn=totalTimeouts*cwndNow, saved=Math.max(0,gbn-retx);
+  document.getElementById('m-sr-retx').textContent=retx;
+  document.getElementById('m-gbn-est').textContent=gbn;
+  document.getElementById('m-saved').textContent=saved;
+}
+
+function onLossChange(val) {
+  document.getElementById('loss-val').textContent=val+'%';
+  document.getElementById('s-loss').textContent=val+'%';
+  fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({loss:val/100})}).catch(()=>{});
+}
+
+function processEvent(ev) {
+  const src=ev.source||'system', seq=ev.seq;
+  
+  // Reset sequence when transfer fires
+  if (ev.event === 'init_transfer') {
+      const pkts = (ev.extra && ev.extra.total_packets) ? ev.extra.total_packets : (ev.total_packets || 24);
+      Object.keys(packetStates).forEach(k => delete packetStates[k]);  // VERY IMPORTANT: Clear previous session's state!
+      setupImageGrid(pkts);
+      addLog('init_transfer', src, `🏁 NEW TRANSFER STARTED: ${pkts} Packets`);
+      return;
+  }
+  
+  // Self-healing fallback if init_transfer was physically lost over UDP
+  if (ev.total_packets && TOTAL_PACKETS !== ev.total_packets) {
+      Object.keys(packetStates).forEach(k => delete packetStates[k]);
+      setupImageGrid(ev.total_packets);
+  } else if (ev.extra && ev.extra.total_packets && TOTAL_PACKETS !== ev.extra.total_packets) {
+      Object.keys(packetStates).forEach(k => delete packetStates[k]);
+      setupImageGrid(ev.extra.total_packets);
+  }
+  
+  switch(ev.event) {
+    case 'sent':        packetStates[seq]='sent';     enqueue('data',seq);        addLog(ev.event,src,`Packet ${seq} transmitted`); break;
+    case 'acked':       packetStates[seq]='acked';    enqueue('ack',seq);         addLog(ev.event,src,`ACK ${seq} received ✅`); revealBlock(seq, 'acked'); break;
+    case 'dropped':                                    enqueue('dropped',seq);     addLog(ev.event,src,`Packet DROPPED 💀`,'dropped'); break;
+    case 'retransmit':  packetStates[seq]='retx';     enqueue('retransmit',seq);  addLog(ev.event,src,`Packet ${seq} RETRANSMITTED (SR only) 🔄`,'retransmit'); break;
+    case 'sent_fec':                                   enqueue('data', 'FEC');     addLog(ev.event,src,`FEC Parity Packet for Block ${seq} sent`); break;
+    case 'received_fec':                               enqueue('ack', 'FEC');      addLog(ev.event,src,`FEC Parity Packet for Block ${ev.extra ? ev.extra.fec_block : ''} received 🛡️`); break;
+    case 'fec_recovered': packetStates[seq]='fec';    addLog(ev.event,src,`Packet ${seq} MATHEMATICALLY RECOVERED via FEC 🛠️`, 'fec_recovered'); revealBlock(seq, 'fec'); break;
+    case 'timeout':     totalTimeouts++;                                            addLog(ev.event,src,`TIMEOUT — selective retransmit seq ${seq} 🔄`,'timeout'); break;
+    case 'corrupted':   packetStates[seq]='lost';                                  addLog(ev.event,src,`Packet ${seq} corrupted ❌`,'corrupted'); break;
+    case 'received':    packetStates[seq]='buffered';                              addLog(ev.event,src,`Packet ${seq} delivered to buffer ✅`,'received'); revealBlock(seq, 'received'); break;
+    case 'complete':    addLog(ev.event,src,`🎉 TRANSFER COMPLETE!`,'complete');  document.getElementById('status-text').textContent='TRANSFER COMPLETE ✅'; enableReplay(); break;
+    case 'aimd_update':
+      if(ev.stats){
+        cwndHistory.push({val:ev.stats.cwnd||1,drop:false});
+        timelineData.push({t:ev.time,tput:ev.stats.throughput||0,srtt_ms:(ev.stats.srtt||0)*1000,cwnd:ev.stats.cwnd||1});
+      }
+      break;
+  }
+  if(ev.event==='timeout'&&ev.stats) cwndHistory.push({val:ev.stats.cwnd||1,drop:true});
+}
+
+function updateUI(data) {
+  const ss=data.sender_stats||{}, rs=data.receiver_stats||{};
+  document.getElementById('s-sent').textContent  =ss.sent||0;
+  document.getElementById('s-acked').textContent =ss.acked||0;
+  document.getElementById('s-retx').textContent  =ss.retransmitted||0;
+  document.getElementById('s-lost').textContent  =ss.lost||0;
+  document.getElementById('s-tput').textContent  =(ss.throughput||0)+' pkts/s';
+  document.getElementById('s-srtt').textContent  =ss.srtt?(ss.srtt*1000).toFixed(1)+' ms':'—';
+  document.getElementById('s-rto').textContent   =ss.rto?ss.rto+'s':'2.000s';
+  const prog=TOTAL_PACKETS ? Math.round(((ss.acked||0)/TOTAL_PACKETS)*100) : 0;
+  document.getElementById('s-progress').textContent=prog+'%';
+  document.getElementById('progress-bar').style.width=prog+'%';
+  document.getElementById('r-recv').textContent   =rs.total_received||0;
+  document.getElementById('r-corrupt').textContent=rs.corrupted||0;
+  document.getElementById('r-ooo').textContent    =rs.out_of_order||0;
+  document.getElementById('r-acks').textContent   =rs.acks_sent||0;
+  document.getElementById('r-ratio').textContent  =rs.ack_ratio!==undefined?rs.ack_ratio:'—';
+  document.getElementById('r-dupe').textContent   =rs.duplicates||0;
+  const bu=rs.buffer_used||0, bs=rs.buffer_size||8;
+  document.getElementById('r-bufsize').textContent=bu+'/'+bs;
+  const bp=Math.round((bu/bs)*100);
+  document.getElementById('buf-pct').textContent=bp+'%';
+  document.getElementById('buf-fill').style.width=bp+'%';
+  document.getElementById('m-cwnd').textContent    =ss.cwnd||1;
+  document.getElementById('m-ssthresh').textContent=ss.ssthresh||8;
+  document.getElementById('m-rwin').textContent    =ss.receiver_window||4;
+  if((ss.sent||0)>0&&document.getElementById('status-text').textContent==='WAITING FOR TRANSFER...')
+    document.getElementById('status-text').textContent='TRANSMITTING...';
+  updateWindowSlots(packetStates);
+  if(cwndHistory.length) updateCwndChart(cwndHistory);
+  updateSRvGBN(ss);
+  if(data.config&&data.config.loss!==undefined){
+    const pct=Math.round(data.config.loss*100);
+    const sl=document.getElementById('loss-slider');
+    if(Math.abs(parseInt(sl.value)-pct)>1){sl.value=pct;document.getElementById('loss-val').textContent=pct+'%';}
+  }
+}
+
+function enableReplay() {
+  const bar=document.getElementById('replay-bar');
+  bar.max=allEvents.length-1; bar.value=allEvents.length-1; bar.disabled=false;
+  document.getElementById('replay-play-btn').disabled=false;
+  document.getElementById('replay-reset-btn').disabled=false;
+  document.getElementById('replay-status').textContent=allEvents.length+' events — drag to scrub';
+}
+
+function scrubReplay(idx) {
+  idx=parseInt(idx); replayIndex=idx;
+  const ev=allEvents[idx]; if(!ev)return;
+  const t0=allEvents[0]?.time||ev.time;
+  document.getElementById('replay-pos').textContent='Event '+(idx+1)+' / '+allEvents.length;
+  document.getElementById('replay-time').textContent='T+'+(ev.time-t0).toFixed(2)+'s';
+  const st={};
+  for(let i=0;i<=idx;i++){
+    const e=allEvents[i]; if(e.seq===undefined)continue;
+    if(e.event==='sent')       st[e.seq]='sent';
+    else if(e.event==='acked') st[e.seq]='acked';
+    else if(e.event==='dropped')    st[e.seq]='lost';
+    else if(e.event==='retransmit') st[e.seq]='retx';
+    else if(e.event==='received')   st[e.seq]='buffered';
+    else if(e.event==='fec_recovered') st[e.seq]='fec';
+  }
+  updateWindowSlots(st);
+  const h=[];
+  for(let i=0;i<=idx;i++){
+    const e=allEvents[i];
+    if(e.event==='aimd_update'&&e.stats) h.push({val:e.stats.cwnd||1,drop:false});
+    if(e.event==='timeout'&&e.stats)     h.push({val:e.stats.cwnd||1,drop:true});
+  }
+  if(h.length) updateCwndChart(h);
+}
+
+function replayPlay() {
+  if(replayTimer){clearInterval(replayTimer);replayTimer=null;document.getElementById('replay-play-btn').textContent='▶ PLAY';return;}
+  document.getElementById('replay-play-btn').textContent='⏸ PAUSE';
+  const bar=document.getElementById('replay-bar');
+  replayIndex=parseInt(bar.value);
+  replayTimer=setInterval(()=>{
+    if(replayIndex>=allEvents.length-1){clearInterval(replayTimer);replayTimer=null;document.getElementById('replay-play-btn').textContent='▶ PLAY';return;}
+    replayIndex++;bar.value=replayIndex;scrubReplay(replayIndex);
+  },150);
+}
+function replayReset(){
+  if(replayTimer){clearInterval(replayTimer);replayTimer=null;}
+  document.getElementById('replay-bar').value=0;
+  document.getElementById('replay-play-btn').textContent='▶ PLAY';
+  scrubReplay(0);
+}
+
+async function poll(){
+  try{
+    const data=await(await fetch('/api/events')).json();
+    const evs=data.events||[];
+    if(evs.length>lastEventCount){evs.slice(lastEventCount).forEach(processEvent);allEvents=evs;lastEventCount=evs.length;}
+    updateUI(data);
+  }catch(e){}
+}
+setInterval(poll,300);
+poll();
+</script>
+</body>
+</html>
